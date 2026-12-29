@@ -1,0 +1,61 @@
+name: 버그
+description: 의도와 다르게 동작하는 것을 알린다
+title: "[버그] "
+labels: ["버그"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        이 저장소는 public이다. 로그를 붙일 때 토큰·이메일·전화번호·회원 식별자를 가린다.
+  - type: checkboxes
+    id: duplicate
+    attributes:
+      label: 중복 확인
+      options:
+        - label: 같은 버그가 이미 있는지 검색했다.
+          required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 무엇이 잘못되었나
+      description: 실제로 일어난 일
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 기대한 동작
+      description: 원래 어떻게 되어야 하는가? 근거가 되는 정책 ID가 있으면 함께 적는다.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 재현 방법
+      description: API 요청, 파라미터, 데이터 상태 등
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: dropdown
+    id: environment
+    attributes:
+      label: 발생 환경
+      options:
+        - 로컬
+        - 개발 서버
+        - 운영 서버
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 에러 로그
+      description: 관련 서버 로그나 스택 트레이스. 민감 정보는 가린다.
+      render: shell
+  - type: textarea
+    id: cause
+    attributes:
+      label: 짐작되는 원인
