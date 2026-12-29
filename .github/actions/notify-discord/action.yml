@@ -1,0 +1,101 @@
+name: Discord 알림
+description: GitHub Actions 결과를 Discord 채널로 보낸다. webhook이 비어 있으면 아무것도 하지 않는다.
+
+# 규칙은 docs/operations/dev-notifications.md 「4. CI·배포 결과 알림」.
+# 워크플로에서 Discord로 보낼 때는 이 액션만 쓴다. curl을 워크플로에 직접 쓰지 않는다.
+
+inputs:
+  webhook:
+    description: Discord webhook 주소. secrets.DISCORD_WEBHOOK을 넘긴다.
+    required: false
+    default: ""
+  status:
+    description: success · failure · warning · info
+    required: true
+  title:
+    description: 한 줄 제목. 예) [개발] 배포 실패 (빌드까지 성공)
+    required: true
+  detail:
+    description: 덧붙일 설명. 로그·비밀값·개인정보는 넣지 않는다.
+    required: false
+    default: ""
+  fail-on-error:
+    description: 전송에 실패하면 이 단계를 실패시킬지. 기본은 경고만 남기고 넘어간다.
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Send to Discord
+      shell: bash
+      # 입력값은 ${{ }}로 스크립트에 직접 펼치지 않고 env로 넘긴다(셸 주입 방지).
+      env:
+        DISCORD_WEBHOOK: ${{ inputs.webhook }}
+        STATUS: ${{ inputs.status }}
+        TITLE: ${{ inputs.title }}
+        DETAIL: ${{ inputs.detail }}
+        FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
+        REPO: ${{ github.repository }}
+        REF: ${{ github.ref_name }}
+        SHA: ${{ github.sha }}
+        ACTOR: ${{ github.actor }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        if [ -z "$DISCORD_WEBHOOK" ]; then
+          echo "DISCORD_WEBHOOK이 없어 Discord 알림을 건너뜁니다."
+          exit 0
+        fi
+
+        case "$STATUS" in
+          success) color=3066993;  icon="✅" ;;
+          failure) color=15158332; icon="❌" ;;
+          warning) color=15844367; icon="⚠️" ;;
+          *)       color=3447003;  icon="ℹ️" ;;
+        esac
+
+        # JSON은 jq로 만든다. 문자열을 이어 붙이면 제목에 따옴표가 들어갔을 때 깨진다.
+        payload="$(jq -n \
+          --arg title "$icon $TITLE" \
+          --arg detail "$DETAIL" \
+          --arg url "$RUN_URL" \
+          --arg repo "$REPO" \
+          --arg ref "$REF" \
+          --arg sha "${SHA:0:7}" \
+          --arg actor "$ACTOR" \
+          --argjson color "$color" \
+          '{embeds: [{
+              title: $title,
+              url: $url,
+              color: $color,
+              description: (if $detail == "" then null else $detail end),
+              fields: [
+                {name: "저장소", value: $repo, inline: true},
+                {name: "브랜치", value: $ref, inline: true},
+                {name: "커밋", value: ("`" + $sha + "`"), inline: true},
+                {name: "실행한 사람", value: $actor, inline: true}
+              ]
+            } | del(.. | nulls)]}')"
+
+        # 성공 여부는 HTTP 상태 코드로 직접 판단한다. curl의 --retry와 -f를 함께 쓰면
+        # 404에도 종료 코드 0을 돌려주는 버전이 있어 실패를 놓친다.
+        # 429(전송 한도)·5xx·연결 실패만 잠깐 쉬고 다시 보낸다.
+        code=000
+        for attempt in 1 2 3; do
+          code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 \
+                    -H "Content-Type: application/json" \
+                    -d "$payload" "$DISCORD_WEBHOOK")" || true
+          case "$code" in
+            429|5??|000) [ "$attempt" -lt 3 ] && sleep $((attempt * 2)) ;;
+            *) break ;;
+          esac
+        done
+
+        if [[ "$code" == 2?? ]]; then
+          echo "Discord 알림을 보냈습니다."
+        elif [ "$FAIL_ON_ERROR" = "true" ]; then
+          echo "::error::Discord 알림을 보내지 못했습니다 (HTTP $code). webhook이 지워졌거나 바뀌었는지 확인하세요."
+          exit 1
+        else
+          echo "::warning::Discord 알림을 보내지 못했습니다 (HTTP $code). webhook이 지워졌거나 바뀌었는지 확인하세요."
+        fi
